@@ -8,10 +8,10 @@ const $=s=>document.querySelector(s);
 const page=document.body.dataset.page;
 const qs=new URLSearchParams(location.search);
 let lang=qs.get("lang")||localStorage.getItem("lang")||"en";
-const NT={en:{nav:{mycourses:"My courses"},
+const NT={en:{nav:{mycourses:"My courses"},username:"Username",e_user:"Username: 3 to 20 letters, numbers, dot or underscore.",e_taken:"This username is taken.",e_bad:"Wrong username or password.",forgotnote:"Forgot your password? Ask the admin to reset it.",uname:"Username",
  incoming:"Requests to me",mine:"My requests",accepted:"Accepted",delivered:"Delivered",completed:"Completed",declined:"Declined",cancelled:"Cancelled",
  accept:"Accept",decline:"Decline",markdel:"Mark delivered",confirmpay:"Confirm and pay",cancelreq:"Cancel (refund)",rate:"Rate",rated:"Your rating",stars:"Stars",comment:"Comment (optional)",submitrev:"Send review",
- noreviews:"No reviews yet.",held:"points are held until you confirm the work.",selfown:"This is your own listing.",unavail:"This listing has no seller yet.",buyer:"Buyer",fromtxt:"From",
+ noreviews:"No reviews yet.",held:"are held until you confirm the work.",selfown:"This is your own listing.",unavail:"This listing has no seller yet.",buyer:"Buyer",fromtxt:"From",
  lessons:"Lessons",addlesson:"Add lesson",lessontitle:"Lesson title",lessonkind:"Type",kvideo:"Video link",ktext:"Text",klink:"Link",lcontent:"Content or link",
  buycourse:"Buy this course",owned:"You own this course",open:"Open",coursesby:"By",nocourses:"No approved courses yet.",
  bought:"Bought courses",created:"Courses I created",nomine:"Nothing here yet.",lessonscount:"lessons",pendingc:"Pending course approvals",
@@ -24,10 +24,10 @@ const NT={en:{nav:{mycourses:"My courses"},
  reqnote:"Points are held now and paid to the seller only after you confirm the work. You can cancel while it is pending.",reqsent:"Request sent. Points are held until you confirm.",
  revdone:"Thanks for your review.",reviews2:"Reviews",none2:"None yet.",
  pa:"Pending course approvals"},
-ar:{nav:{mycourses:"كورساتي"},
+ar:{nav:{mycourses:"كورساتي"},username:"اسم المستخدم",e_user:"اسم المستخدم: من 3 إلى 20 حرف إنجليزي أو رقم أو نقطة أو _.",e_taken:"اسم المستخدم ده مستخدم.",e_bad:"اسم المستخدم أو كلمة المرور غلط.",forgotnote:"نسيت كلمة المرور؟ اطلب من الأدمن يعيدها.",uname:"اسم المستخدم",
  incoming:"طلبات جاتلي",mine:"طلباتي",accepted:"اتقبل",delivered:"اتسلّم",completed:"اكتمل",declined:"اترفض",cancelled:"اتلغى",
  accept:"اقبل",decline:"ارفض",markdel:"تم التسليم",confirmpay:"أكّد وادفع",cancelreq:"الغي (استرجاع)",rate:"قيّم",rated:"تقييمك",stars:"النجوم",comment:"تعليق (اختياري)",submitrev:"ابعت التقييم",
- noreviews:"مفيش تقييمات لسه.",held:"نقطة محجوزة لحد ما تأكد الشغل.",selfown:"ده عرضك انت.",unavail:"العرض ده مالوش بائع لسه.",buyer:"المشتري",fromtxt:"من",
+ noreviews:"مفيش تقييمات لسه.",held:"محجوزة لحد ما تأكد الشغل.",selfown:"ده عرضك انت.",unavail:"العرض ده مالوش بائع لسه.",buyer:"المشتري",fromtxt:"من",
  lessons:"الدروس",addlesson:"أضف درس",lessontitle:"عنوان الدرس",lessonkind:"النوع",kvideo:"رابط فيديو",ktext:"نص",klink:"رابط",lcontent:"المحتوى أو الرابط",
  buycourse:"اشتري الكورس",owned:"الكورس ده بتاعك",open:"افتح",coursesby:"من",nocourses:"مفيش كورسات معتمدة لسه.",
  bought:"الكورسات اللي اشتريتها",created:"الكورسات اللي عملتها",nomine:"مفيش حاجة هنا لسه.",lessonscount:"درس",pendingc:"كورسات مستنية الموافقة",
@@ -52,6 +52,7 @@ const lessonHtml=l=>{const c=l.content||"";let body;
  else if(l.kind==="video"&&ytId(c))body=`<iframe style="width:100%;aspect-ratio:16/9;border:0;border-radius:8px" src="https://www.youtube.com/embed/${ytId(c)}" allowfullscreen></iframe>`;
  else body=`<p><a href="${esc(c)}" target="_blank" rel="noopener noreferrer" style="color:#1d6fe0">${esc(c)}</a></p>`;
  return `<div class="panel"><h3>${esc(l.title)}</h3>${body}</div>`};
+const UN=/^[a-z0-9_.]{3,20}$/;const toEmail=v=>{v=String(v).trim().toLowerCase();return v.includes("@")?v:v+"@skillo.edu"};const unameOf=e=>String(e||"").replace(/@skillo\.edu$/,"");
 const stars=n=>"★".repeat(n)+"☆".repeat(5-n);
 const money=(x)=>x||0;
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -105,11 +106,11 @@ P.request=async()=>{
  if(!d||!d.exists()){$("#app").innerHTML=`<p>${t().nf}</p>`;return}
  const s={id:d.id,...d.data()},u=await refresh();header();
  if(!s.ownerUid||s.ownerUid===u.id){$("#app").innerHTML=`<p>${s.ownerUid?t().selfown:t().unavail}</p><p><a href="service.html?id=${esc(s.id)}" style="color:#1d6fe0">← ${t().back}</a></p>`;return}
- $("#app").innerHTML=`<div class="panel form"><h1>${t().rq}: ${esc(L(s.title))}</h1><p>${t().rqsub} ${esc(L(s.seller))}.</p><p><b>${s.price} ${t().pts}</b> ${t().held}</p><p style="font-size:13px;color:#4a6670">${t().reqnote}</p>${field("name",t().name)}${field("email",t().email,"email","you@university.edu")}<label for="det">${t().details}</label><textarea id="det" rows="4"></textarea><div class="err" id="e_det"></div><button class="pbtn" id="go">${t().send}</button> <a class="pbtn sec" href="service.html?id=${esc(s.id)}" style="display:inline-block">${t().back}</a><div id="res"></div></div>`;
- $("#name").value=u.name;$("#email").value=u.email;
+ $("#app").innerHTML=`<div class="panel form"><h1>${t().rq}: ${esc(L(s.title))}</h1><p>${t().rqsub} ${esc(L(s.seller))}.</p><p><b>${s.price} ${t().pts}</b> ${t().held}</p><p style="font-size:13px;color:#4a6670">${t().reqnote}</p>${field("name",t().name)}<label for="det">${t().details}</label><textarea id="det" rows="4"></textarea><div class="err" id="e_det"></div><button class="pbtn" id="go">${t().send}</button> <a class="pbtn sec" href="service.html?id=${esc(s.id)}" style="display:inline-block">${t().back}</a><div id="res"></div></div>`;
+ $("#name").value=u.name;
  $("#go").onclick=async()=>{
-  const n=$("#name").value.trim(),e=$("#email").value.trim(),x=$("#det").value.trim();
-  const a=setErr("name",n.length>=2?"":t().e_name),b=setErr("email",emailOk(e)?"":t().e_email),c=setErr("det",x.length>=20?"":t().e_det);
+  const n=$("#name").value.trim(),x=$("#det").value.trim();
+  const a=setErr("name",n.length>=2?"":t().e_name),b=true,c=setErr("det",x.length>=20?"":t().e_det);
   if(!(a&&b&&c))return;
   const f=await refresh();if((f.balance||0)<s.price){setErr("det",t().e_bal);return}
   $("#go").disabled=true;
@@ -120,22 +121,20 @@ P.request=async()=>{
 
 const authPage=mode=>async()=>{
  const su=mode==="signup";let photo="";
- $("#app").innerHTML=`<div class="panel form"><h1>${su?t().su:t().wback}</h1><p>${t().wtxt}</p>${su?field("name",t().name,"text","e.g. Omar Ahmed"):""}${field("email",t().email,"email","you@university.edu")}${field("pass",t().pass,"password","≥ 6")}${su?field("pass2",t().pass2,"password")+`<label>${t().photo}</label><div class="row2"><span id="pv">${avatar(null,true)}</span><input id="ph" type="file" accept="image/*"></div><div class="err" id="e_ph"></div>`:`<p><a href="#" id="fg" style="color:#1d6fe0">${t().forgot}</a></p>`}<button class="pbtn" id="go" style="width:100%">${su?t().createacc:t().li}</button><p>${su?t().have+` <a href="login.html" style="color:#1d6fe0"><b>${t().li}</b></a>`:t().newto+` <a href="signup.html" style="color:#1d6fe0"><b>${t().su}</b></a>`}</p><div id="res"></div></div>`;
+ $("#app").innerHTML=`<div class="panel form"><h1>${su?t().su:t().wback}</h1><p>${t().wtxt}</p>${su?field("name",t().name,"text","e.g. Omar Ahmed"):""}${field("email",t().username,"text","username")}${field("pass",t().pass,"password","≥ 6")}${su?field("pass2",t().pass2,"password")+`<label>${t().photo}</label><div class="row2"><span id="pv">${avatar(null,true)}</span><input id="ph" type="file" accept="image/*"></div><div class="err" id="e_ph"></div>`:`<p style="font-size:13px;color:#4a6670">${t().forgotnote}</p>`}<button class="pbtn" id="go" style="width:100%">${su?t().createacc:t().li}</button><p>${su?t().have+` <a href="login.html" style="color:#1d6fe0"><b>${t().li}</b></a>`:t().newto+` <a href="signup.html" style="color:#1d6fe0"><b>${t().su}</b></a>`}</p><div id="res"></div></div>`;
  if(su)$("#ph").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{photo=await shrink(f);$("#pv").innerHTML=avatar({photo},true);setErr("ph","")}catch(x){photo="";setErr("ph","Invalid image")}};
- if(!su)$("#fg").onclick=async ev=>{ev.preventDefault();const e=$("#email").value.trim();if(!emailOk(e)){setErr("email",t().needemail);return}try{await sendPasswordResetEmail(auth,e)}catch(x){}$("#res").innerHTML=`<div class="ok">${t().resetsent}</div>`};
  $("#go").onclick=async()=>{
-  const e=$("#email").value.trim().toLowerCase(),p=$("#pass").value;
-  let ok=setErr("email",emailOk(e)?"":t().e_email)&setErr("pass",p.length>=6?"":t().e_pass);
+  const raw=$("#email").value.trim().toLowerCase(),p=$("#pass").value;const e=toEmail(raw);
+  let ok=setErr("email",(su?UN.test(raw):raw.length>=1)?"":t().e_user)&setErr("pass",p.length>=6?"":t().e_pass);
   if(su){const n=$("#name").value.trim();ok&=setErr("name",n.length>=2?"":t().e_name);ok&=setErr("pass2",$("#pass2").value===p?"":t().e_pass2)}
   if(!ok)return;
   $("#go").disabled=true;
   try{
    if(su){
     const n=$("#name").value.trim();
-    let c;try{c=await createUserWithEmailAndPassword(auth,e,p)}catch(x){$("#go").disabled=false;return x.code==="auth/email-already-in-use"?setErr("email",t().e_exists)&&0:setErr("pass",x.code==="auth/weak-password"?t().e_pass:t().e_bad)&&0}
+    let c;try{c=await createUserWithEmailAndPassword(auth,e,p)}catch(x){$("#go").disabled=false;return x.code==="auth/email-already-in-use"?setErr("email",t().e_taken)&&0:setErr("pass",x.code==="auth/weak-password"?t().e_pass:t().e_bad)&&0}
     const u={name:n,email:e,role:"student",balance:0,earned:0,status:"active"};if(photo)u.photo=photo;
     await setDoc(doc(db,"users",c.user.uid),{...u,created:serverTimestamp()});setMe({id:c.user.uid,...u});
-    try{await sendEmailVerification(c.user)}catch(x){}
     location.href="services.html";return}
    let c;try{c=await signInWithEmailAndPassword(auth,e,p)}catch(x){$("#go").disabled=false;return setErr("pass",t().e_bad)&&0}
    const s=await getDoc(doc(db,"users",c.user.uid));
@@ -154,7 +153,7 @@ P.requests=async()=>{
  const rev={};await Promise.all(mine.filter(r=>r.status==="completed").map(async r=>{const g=await getDoc(doc(db,"reviews","rq_"+r.id));if(g.exists())rev[r.id]=g.data()}));
  const bb=(x,id,l,c="")=>`<button class="pbtn sm ${c}" data-a="${x}" data-id="${id}">${l}</button>`;
  const mineRows=mine.map(r=>`<tr><td>${esc(L(r.service))}<br><small>${t().fromtxt} ${esc(L(r.seller))}</small></td><td>${r.price} ${t().pts}</td><td>${stBadge(r.status)}</td><td>${fmt(r.created)}</td><td>${r.status==="pending"?bb("cancel",r.id,t().cancelreq,"red"):r.status==="delivered"?bb("confirm",r.id,t().confirmpay):r.status==="completed"?(rev[r.id]?`${t().rated}: <span class="st">${stars(rev[r.id].rating)}</span>`:`<span class="row2"><select id="rt_${r.id}" style="width:auto">${[5,4,3,2,1].map(n=>`<option value="${n}">${stars(n)}</option>`).join("")}</select><input id="rc_${r.id}" placeholder="${esc(t().comment)}" maxlength="500" style="width:auto">${bb("rate",r.id,t().submitrev)}</span>`):""}</td></tr>`).join("");
- const incRows=inc.map(r=>`<tr><td>${esc(L(r.service))}<br><small>${esc(r.details)}</small></td><td>${t().buyer}: ${esc(r.name)}<br><small>${esc(r.email)}</small></td><td>${r.price} ${t().pts}</td><td>${stBadge(r.status)}</td><td>${r.status==="pending"?bb("accept",r.id,t().accept)+bb("decline",r.id,t().decline,"red"):r.status==="accepted"?bb("deliver",r.id,t().markdel):""}</td></tr>`).join("");
+ const incRows=inc.map(r=>`<tr><td>${esc(L(r.service))}<br><small>${esc(r.details)}</small></td><td>${t().buyer}: ${esc(r.name)}<br><small>@${esc(unameOf(r.email))}</small></td><td>${r.price} ${t().pts}</td><td>${stBadge(r.status)}</td><td>${r.status==="pending"?bb("accept",r.id,t().accept)+bb("decline",r.id,t().decline,"red"):r.status==="accepted"?bb("deliver",r.id,t().markdel):""}</td></tr>`).join("");
  $("#app").innerHTML=`<h1>${t().mine}</h1><div class="panel tbl">${mine.length?`<table><tr><th>${t().service}</th><th>${t().amount}</th><th>${t().status}</th><th>${t().date}</th><th></th></tr>${mineRows}</table>`:t().none}</div><h1>${t().incoming}</h1><div class="panel tbl">${inc.length?`<table><tr><th>${t().service}</th><th>${t().buyer}</th><th>${t().amount}</th><th>${t().status}</th><th></th></tr>${incRows}</table>`:t().none}</div>`;
  document.querySelectorAll("[data-a]").forEach(b=>b.onclick=async()=>{
   b.disabled=true;const x=b.dataset.a,id=b.dataset.id,r=[...mine,...inc].find(z=>z.id===id),bt=writeBatch(db),rr=doc(db,"requests",id);
@@ -244,14 +243,12 @@ P.offer=async()=>{
 
 P.profile=async()=>{
  if(!need())return;const u=await refresh();header();const au=auth.currentUser;let photo=u.photo||"";
- $("#app").innerHTML=`<h1>${t().prof}</h1><div class="panel form"><div style="text-align:center"><span id="pv">${avatar(u,true)}</span></div><p style="text-align:center">${esc(u.email)} · ${u.role==="admin"?t().adm:t().student}</p><p style="text-align:center">${t().bal}: <b>${u.balance||0} ${t().pts}</b> · ${t().earned}: <b>${u.earned||0}</b></p>${field("name",t().name)}<label>${t().photo}</label><input id="ph" type="file" accept="image/*"><div class="err" id="e_ph"></div><button class="pbtn" id="sv">${t().save}</button><div id="r1"></div></div>
- <div class="panel form"><h2>${t().verify}</h2><p>${au&&au.emailVerified?`<span class="ok">${t().verified}</span>`:`<span class="badge">${t().notverified}</span>`}</p>${au&&!au.emailVerified?`<button class="pbtn sm" id="vf">${t().sendverify}</button>`:""}<div id="r2"></div></div>
+ $("#app").innerHTML=`<h1>${t().prof}</h1><div class="panel form"><div style="text-align:center"><span id="pv">${avatar(u,true)}</span></div><p style="text-align:center">@${esc(unameOf(u.email))} · ${u.role==="admin"?t().adm:t().student}</p><p style="text-align:center">${t().bal}: <b>${u.balance||0} ${t().pts}</b> · ${t().earned}: <b>${u.earned||0}</b></p>${field("name",t().name)}<label>${t().photo}</label><input id="ph" type="file" accept="image/*"><div class="err" id="e_ph"></div><button class="pbtn" id="sv">${t().save}</button><div id="r1"></div></div>
  <div class="panel form"><h2>${t().chpass}</h2>${field("cp",t().curpass,"password")}${field("np",t().newpass,"password")}<button class="pbtn" id="pc">${t().chpass}</button><div id="r3"></div></div>`;
  $("#name").value=u.name;
  $("#ph").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{photo=await shrink(f);$("#pv").innerHTML=avatar({photo},true);setErr("ph","")}catch(x){setErr("ph","Invalid image")}};
  $("#sv").onclick=async()=>{const n=$("#name").value.trim();if(!setErr("name",n.length>=2?"":t().e_name))return;
   try{const d={name:n};if(photo&&photo!==u.photo)d.photo=photo;await updateDoc(doc(db,"users",u.id),d);await refresh();header();$("#r1").innerHTML=`<div class="ok">${t().saved}</div>`}catch(e){$("#r1").innerHTML=`<div class="err">${esc(e.code||e.message)}</div>`}};
- if($("#vf"))$("#vf").onclick=async()=>{try{await sendEmailVerification(au);$("#r2").innerHTML=`<div class="ok">${t().verifysent}</div>`}catch(e){$("#r2").innerHTML=`<div class="err">${esc(e.code||e.message)}</div>`}};
  $("#pc").onclick=async()=>{const c=$("#cp").value,n=$("#np").value;if(!setErr("np",n.length>=6?"":t().e_pass))return;
   try{await reauthenticateWithCredential(au,EmailAuthProvider.credential(u.email,c))}catch(e){$("#r3").innerHTML=`<div class="err">${t().passbad}</div>`;return}
   try{await updatePassword(au,n);$("#r3").innerHTML=`<div class="ok">${t().passok}</div>`}catch(e){$("#r3").innerHTML=`<div class="err">${esc(e.code||e.message)}</div>`}};
@@ -287,7 +284,7 @@ async function collectAll(){const u=me();if(!u)return;
  try{const s=await getDocs(query(collection(db,"credits"),where("toUid","==",u.id),where("collected","==",false)));
   for(const d of s.docs){const c=d.data();const f=await getDoc(doc(db,"users",u.id));const bt=writeBatch(db);
    bt.update(doc(db,"users",u.id),{[c.field]:(f.data()[c.field]||0)+c.amount,lastCollected:d.id});bt.update(d.ref,{collected:true});await bt.commit()}
-  if(s.size)await refresh()}catch(e){console.error("collect",e)}}
+  if(s.size)await refresh();return s.size}catch(e){console.error("collect",e);return 0}}
 async function ready(){
  const au=await authReady;
  if(!au){setMe(null);return}
@@ -299,5 +296,5 @@ function guard(){const u=me(),pub=page==="login"||page==="signup";
  if(u&&(pub||page==="index")){location.replace(u.role==="admin"?"admin.html":"services.html");return false}
  return true}
 if(!guard())document.documentElement.style.visibility="hidden";
-async function render(){await ready();if(!guard())return;if(me())await collectAll();chrome();try{await P[page]()}catch(e){console.error(e);$("#app").innerHTML=`<div class="note">Could not reach the database: ${esc(e.code||e.message)}</div>`}}
+async function render(){await ready();if(!guard())return;chrome();try{await P[page]();if(me())collectAll().then(n=>{if(n){chrome();P[page]()}})}catch(e){console.error(e);$("#app").innerHTML=`<div class="note">Could not reach the database: ${esc(e.code||e.message)}</div>`}}
 render();
