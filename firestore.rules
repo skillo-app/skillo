@@ -1,7 +1,100 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Demo project: open read/write so the student demo works without server-side auth.
-    match /{document=**} { allow read, write: if true; }
+    function signedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function isAdmin() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && me().role == 'admin'; }
+    function isActive() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && me().status == 'active'; }
+    function userDoc(uid) { return get(/databases/$(database)/documents/users/$(uid)).data; }
+    function userAfter(uid) { return getAfter(/databases/$(database)/documents/users/$(uid)).data; }
+
+    // Users: everyone can create only their own student profile with zero points.
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name','email','role','balance','earned','status','created'])
+        && request.resource.data.role == 'student'
+        && request.resource.data.balance == 0 && request.resource.data.earned == 0
+        && request.resource.data.status == 'active'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 60;
+      // Owner can only spend points (decrease), never raise them or touch role/status/email.
+      allow update: if signedIn() && request.auth.uid == uid && isActive()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance','earned'])
+        && request.resource.data.balance <= resource.data.balance && request.resource.data.balance >= 0
+        && request.resource.data.earned <= resource.data.earned && request.resource.data.earned >= 0;
+      // Admin can change points and suspend, never roles. Not on own account.
+      allow update: if isAdmin() && request.auth.uid != uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance','earned','status'])
+        && request.resource.data.balance >= 0 && request.resource.data.earned >= 0
+        && request.resource.data.status in ['active','suspended'];
+    }
+
+    match /courses/{id} {
+      allow read: if signedIn();
+    }
+
+    match /services/{id} {
+      allow read: if signedIn() && (resource.data.status == 'approved' || isAdmin() || resource.data.ownerUid == request.auth.uid);
+      allow create: if isActive() && request.resource.data.status == 'pending'
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.price is int && request.resource.data.price >= 1 && request.resource.data.price <= 100000
+        && request.resource.data.rating == 5 && request.resource.data.count == 0;
+      allow update: if isAdmin() && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['approved','rejected'];
+    }
+
+    match /requests/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isActive() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && exists(/databases/$(database)/documents/services/$(request.resource.data.serviceId))
+        && get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.status == 'approved'
+        && request.resource.data.price == get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.price;
+    }
+
+    // Top-ups: student asks, admin approves. Approval must credit exactly the requested points in the same batch.
+    match /topups/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isActive() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.points in [50,100,200,500]
+        && request.resource.data.method in ['Vodafone Cash','InstaPay'];
+      allow update: if isAdmin() && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && ((request.resource.data.status == 'approved'
+              && userAfter(resource.data.uid).balance == userDoc(resource.data.uid).balance + resource.data.points)
+         || (request.resource.data.status == 'rejected'
+              && userAfter(resource.data.uid).balance == userDoc(resource.data.uid).balance));
+    }
+
+    // Withdrawals: creating one must deduct the same points from earnings in the same batch.
+    match /withdrawals/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isActive() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.points is int && request.resource.data.points >= 100
+        && request.resource.data.points <= me().earned
+        && userAfter(request.auth.uid).earned == me().earned - request.resource.data.points
+        && request.resource.data.method in ['Vodafone Cash','InstaPay'];
+      allow update: if isAdmin() && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && ((request.resource.data.status == 'transferred'
+              && userAfter(resource.data.uid).earned == userDoc(resource.data.uid).earned)
+         || (request.resource.data.status == 'rejected'
+              && userAfter(resource.data.uid).earned == userDoc(resource.data.uid).earned + resource.data.points));
+    }
+
+    // Course purchases: price comes from the courses collection, and the same batch must deduct it.
+    match /purchases/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isActive() && request.resource.data.uid == request.auth.uid
+        && exists(/databases/$(database)/documents/courses/$(request.resource.data.courseId))
+        && request.resource.data.price == get(/databases/$(database)/documents/courses/$(request.resource.data.courseId)).data.price
+        && request.resource.data.price <= me().balance
+        && userAfter(request.auth.uid).balance == me().balance - request.resource.data.price;
+    }
   }
 }
