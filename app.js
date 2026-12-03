@@ -1,7 +1,9 @@
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,query,where,serverTimestamp,increment} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,query,where,serverTimestamp,increment,writeBatch} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {FIREBASE,G,SEED,COURSES,REVIEWS,T} from "./data.js";
-const db=getFirestore(initializeApp(FIREBASE));
+const fb=initializeApp(FIREBASE),db=getFirestore(fb),auth=getAuth(fb);
+const authReady=new Promise(r=>{const un=onAuthStateChanged(auth,u=>{un();r(u)})});
 const $=s=>document.querySelector(s);
 const page=document.body.dataset.page;
 const qs=new URLSearchParams(location.search);
@@ -10,29 +12,20 @@ const t=()=>T[lang];
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const me=()=>JSON.parse(localStorage.getItem("user")||"null");
 const setMe=u=>u?localStorage.setItem("user",JSON.stringify(u)):localStorage.removeItem("user");
-const sha=async s=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode("skillo:"+s)))].map(b=>b.toString(16).padStart(2,"0")).join("");
 const emailOk=e=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
-const uid=e=>e.toLowerCase().replace(/[^a-z0-9]/g,"_");
 const L=o=>o?.[lang]??o?.en??"";
 const fmt=d=>d?.toDate?d.toDate().toLocaleDateString(lang==="ar"?"ar-EG":"en-GB"):"";
 const stBadge=s=>`<span class="badge ${s==="approved"||s==="transferred"?"g":s==="rejected"||s==="suspended"?"r":""}">${t()[s]||s}</span>`;
 async function refresh(){const u=me();if(!u)return null;const s=await getDoc(doc(db,"users",u.id));if(s.exists()){const n={id:u.id,...s.data()};delete n.pass;setMe(n);return n}return u}
-async function seed(){
- const s=await getDocs(query(collection(db,"services"),where("kind","==","service")));
- if(s.size>0)return;
- for(const x of SEED)await setDoc(doc(db,"services",x.id),x);
- await setDoc(doc(db,"users","admin_skillo_edu"),{name:"Admin",email:"admin@skillo.edu",pass:await sha("Admin#123"),role:"admin",balance:0,earned:0,status:"active",created:serverTimestamp()});
- await setDoc(doc(db,"users","demo_skillo_edu"),{name:"Mahmoud Hassan",email:"demo@skillo.edu",pass:await sha("Demo#123"),role:"student",balance:350,earned:520,status:"active",created:serverTimestamp()});
-}
 function header(){
  const n=t().nav,u=me();
- const links=[["index",n.home],["services",n.services],["courses",n.courses],["top10",n.top]];
+ const links=u?[["services",n.services],["courses",n.courses],["top10",n.top]]:[];
  if(u)links.push(["requests",n.requests],["offer",n.offer],["topup",n.topup],["earnings",n.earn],["profile",n.profile]);
  if(u?.role==="admin")links.push(["admin",n.admin]);
  const cur=page==="service"?"services":page;
  $("#hd").innerHTML=`<a class="logo" href="index.html">skill<b>o</b></a><nav>${links.map(([p,l])=>`<a href="${p}.html" class="${cur===p?"on":""}">${l}</a>`).join("")}</nav><div class="sp"></div>${u?`<span class="bal">${t().bal}: ${u.balance??0} ${t().pts}</span><button class="lang" id="lo">${n.logout}</button>`:`<a class="lang" href="login.html">${n.login}</a><a class="lang" href="signup.html">${n.signup}</a>`}<button class="lang" id="lb">${t().lb}</button>`;
  $("#lb").onclick=()=>{lang=lang==="ar"?"en":"ar";localStorage.setItem("lang",lang);render()};
- if(u)$("#lo").onclick=()=>{setMe(null);location.href="index.html"};
+ if(u)$("#lo").onclick=async()=>{await signOut(auth);setMe(null);location.href="login.html"};
 }
 function chrome(){document.documentElement.lang=lang;document.documentElement.dir=lang==="ar"?"rtl":"ltr";header()}
 const need=()=>{if(!me()){location.href="login.html";return false}return true};
@@ -65,7 +58,7 @@ P.request=async()=>{
   const n=$("#name").value.trim(),e=$("#email").value.trim(),x=$("#det").value.trim();
   const a=setErr("name",n.length>=2?"":t().e_name),b=setErr("email",emailOk(e)?"":t().e_email),c=setErr("det",x.length>=20?"":t().e_det);
   if(!(a&&b&&c))return;
-  await addDoc(collection(db,"requests"),{serviceId:s.id,service:s.title,seller:s.seller,price:s.price,name:n,email:e.toLowerCase(),details:x,status:"pending",created:serverTimestamp()});
+  await addDoc(collection(db,"requests"),{uid:u.id,serviceId:s.id,service:s.title,seller:s.seller,price:s.price,name:n,email:e.toLowerCase(),details:x,status:"pending",created:serverTimestamp()});
   $("#res").innerHTML=`<div class="ok">${t().rok}</div>`;$("#go").disabled=true}};
 const authPage=mode=>async()=>{
  const su=mode==="signup";
@@ -75,18 +68,24 @@ const authPage=mode=>async()=>{
   let ok=setErr("email",emailOk(e)?"":t().e_email)&setErr("pass",p.length>=6?"":t().e_pass);
   if(su){const n=$("#name").value.trim();ok&=setErr("name",n.length>=2?"":t().e_name);ok&=setErr("pass2",$("#pass2").value===p?"":t().e_pass2)}
   if(!ok)return;
-  const ref=doc(db,"users",uid(e)),s=await getDoc(ref);
-  if(su){
-   if(s.exists())return setErr("email",t().e_exists)&&0;
-   const u={name:$("#name").value.trim(),email:e,pass:await sha(p),role:"student",balance:0,earned:0,status:"active",created:serverTimestamp()};
-   await setDoc(ref,u);delete u.pass;delete u.created;setMe({id:ref.id,...u});location.href="services.html";return}
-  if(!s.exists()||s.data().pass!==await sha(p))return setErr("pass",t().e_bad)&&0;
-  if(s.data().status==="suspended")return setErr("pass",t().e_susp)&&0;
-  const u={id:ref.id,...s.data()};delete u.pass;delete u.created;setMe(u);location.href=u.role==="admin"?"admin.html":"services.html"}};
+  $("#go").disabled=true;
+  try{
+   if(su){
+    const n=$("#name").value.trim();
+    let c;try{c=await createUserWithEmailAndPassword(auth,e,p)}catch(x){$("#go").disabled=false;return x.code==="auth/email-already-in-use"?setErr("email",t().e_exists)&&0:setErr("pass",x.code==="auth/weak-password"?t().e_pass:t().e_bad)&&0}
+    const u={name:n,email:e,role:"student",balance:0,earned:0,status:"active"};
+    await setDoc(doc(db,"users",c.user.uid),{...u,created:serverTimestamp()});setMe({id:c.user.uid,...u});location.href="services.html";return}
+   let c;try{c=await signInWithEmailAndPassword(auth,e,p)}catch(x){$("#go").disabled=false;return setErr("pass",t().e_bad)&&0}
+   const s=await getDoc(doc(db,"users",c.user.uid));
+   if(!s.exists()){await signOut(auth);$("#go").disabled=false;return setErr("pass",t().e_bad)&&0}
+   if(s.data().status==="suspended"){await signOut(auth);$("#go").disabled=false;return setErr("pass",t().e_susp)&&0}
+   const u={id:c.user.uid,...s.data()};delete u.created;setMe(u);location.href=u.role==="admin"?"admin.html":"services.html"
+  }catch(x){console.error(x);$("#go").disabled=false;$("#res").innerHTML=`<div class="err">${esc(x.code||x.message)}</div>`}
+ }};
 P.login=authPage("login");P.signup=authPage("signup");
 P.requests=async()=>{
  if(!need())return;const u=me();
- const s=await getDocs(query(collection(db,"requests"),where("email","==",u.email)));const r=s.docs.map(d=>d.data());
+ const s=await getDocs(query(collection(db,"requests"),where("uid","==",u.id)));const r=s.docs.map(d=>d.data());
  $("#app").innerHTML=`<h1>${t().myreq}</h1><div class="panel tbl">${r.length?`<table><tr><th>${t().service}</th><th>${t().amount}</th><th>${t().status}</th><th>${t().date}</th></tr>${r.map(x=>`<tr><td>${esc(L(x.service))}</td><td>${x.price} ${t().pts}</td><td>${stBadge(x.status)}</td><td>${fmt(x.created)}</td></tr>`).join("")}</table>`:t().none}</div>`};
 P.top10=async()=>{
  const all=(await services()).sort((a,b)=>b.rating*Math.log(b.count+1)-a.rating*Math.log(a.count+1)).slice(0,10);
@@ -103,20 +102,20 @@ P.earnings=async()=>{
  const s=await getDocs(query(collection(db,"withdrawals"),where("uid","==",u.id)));const w=s.docs.map(d=>d.data());
  $("#app").innerHTML=`<h1>${t().earnT}</h1><div class="two" style="grid-template-columns:1fr 1.4fr"><div class="panel"><p>${t().earned}</p><h1 style="font-size:40px;color:#0b3a45">${u.earned||0} ${t().pts}</h1></div><div class="panel form" style="max-width:none"><h2>${t().wd}</h2>${field("wp",t().wdp,"number","100")}<label>${t().recv}</label><select id="wm"><option>Vodafone Cash</option><option>InstaPay</option></select><button class="pbtn" id="go">${t().reqwd}</button><p style="font-size:13px;color:#4a6670">${t().wdmin}</p><div id="res"></div></div></div><div class="panel tbl"><h2>${t().hist}</h2>${w.length?`<table><tr><th>${t().amount}</th><th>${t().status}</th><th>${t().date}</th></tr>${w.map(x=>`<tr><td>-${x.points}</td><td>${stBadge(x.status)}</td><td>${fmt(x.created)}</td></tr>`).join("")}</table>`:t().none}</div><div class="note">${t().demo}</div>`;
  $("#go").onclick=async()=>{const p=Math.floor(+$("#wp").value);if(!setErr("wp",p>=100&&p<=(u.earned||0)?"":t().e_wd))return;
-  await updateDoc(doc(db,"users",u.id),{earned:increment(-p)});await addDoc(collection(db,"withdrawals"),{uid:u.id,name:u.name,points:p,method:$("#wm").value,status:"pending",created:serverTimestamp()});
+  const bt=writeBatch(db);bt.update(doc(db,"users",u.id),{earned:(u.earned||0)-p});bt.set(doc(collection(db,"withdrawals")),{uid:u.id,name:u.name,points:p,method:$("#wm").value,status:"pending",created:serverTimestamp()});await bt.commit();
   $("#res").innerHTML=`<div class="ok">${t().wdok}</div>`;await refresh();setTimeout(render,1200)}};
 P.courses=async()=>{
  $("#app").innerHTML=`<h1>${t().coursesT}</h1><div class="grid">${COURSES.map(c=>`<div class="card"><div class="cv" style="background:${G[5]};height:90px;font-size:22px">${esc(L(c.title))}</div><div class="bd"><div class="s"><span class="av"></span>${esc(L(c.seller))}</div><div class="r">${t().lp}</div><p class="pr">${c.price} ${t().pts}</p><button class="pbtn" style="margin:0" data-c="${c.id}">${t().buy}</button><div class="err" id="e_${c.id}"></div></div></div>`).join("")}</div><div class="note">${t().demo}</div>`;
  document.querySelectorAll("[data-c]").forEach(b=>b.onclick=async()=>{if(!need())return;const u=await refresh(),c=COURSES.find(x=>x.id===b.dataset.c);
   if((u.balance||0)<c.price){$("#e_"+c.id).textContent=t().e_bal;return}
-  await updateDoc(doc(db,"users",u.id),{balance:increment(-c.price)});await addDoc(collection(db,"purchases"),{uid:u.id,course:c.title,price:c.price,created:serverTimestamp()});
+  const bt=writeBatch(db);bt.update(doc(db,"users",u.id),{balance:(u.balance||0)-c.price});bt.set(doc(collection(db,"purchases")),{uid:u.id,courseId:c.id,course:c.title,price:c.price,created:serverTimestamp()});await bt.commit();
   $("#e_"+c.id).style.color="#14663a";$("#e_"+c.id).textContent=t().bought;await refresh();header()})};
 P.offer=async()=>{
  if(!need())return;
  $("#app").innerHTML=`<div class="panel form"><h1>${t().offerT}</h1>${field("ti",t().otitle)}<label>${t().ocat}</label><select id="ca"><option value="lessons">${t().lessons}</option><option value="design">${t().design}</option><option value="printing">${t().printing}</option></select>${field("pr",t().oprice,"number")}<label for="de">${t().odesc}</label><textarea id="de" rows="4"></textarea><div class="err" id="e_de"></div><button class="pbtn" id="go">${t().osend}</button><div id="res"></div></div>`;
  $("#go").onclick=async()=>{const ti=$("#ti").value.trim(),pr=Math.floor(+$("#pr").value),de=$("#de").value.trim(),u=me();
   const ok=setErr("ti",ti.length>=5?"":t().e_title)&setErr("pr",pr>=1?"":t().e_price)&setErr("de",de.length>=20?"":t().e_desc);if(!ok)return;
-  await addDoc(collection(db,"services"),{kind:"service",label:ti.split(" ")[0].slice(0,8),g:Math.floor(Math.random()*6),cat:$("#ca").value,title:{en:ti,ar:ti},seller:{en:u.name,ar:u.name},price:pr,rating:5,count:0,desc:{en:de,ar:de},status:"pending",created:serverTimestamp()});
+  await addDoc(collection(db,"services"),{kind:"service",label:ti.split(" ")[0].slice(0,8),g:Math.floor(Math.random()*6),cat:$("#ca").value,title:{en:ti,ar:ti},seller:{en:u.name,ar:u.name},price:pr,rating:5,count:0,desc:{en:de,ar:de},ownerUid:u.id,status:"pending",created:serverTimestamp()});
   $("#res").innerHTML=`<div class="ok">${t().ook}</div>`}};
 P.profile=async()=>{
  if(!need())return;const u=await refresh();header();
@@ -138,12 +137,22 @@ P.admin=async()=>{
   const a=b.dataset.a,id=b.dataset.id;b.disabled=true;
   if(a==="sv_ok")await updateDoc(doc(db,"services",id),{status:"approved"});
   if(a==="sv_no")await updateDoc(doc(db,"services",id),{status:"rejected"});
-  if(a==="tp_ok"){const x=TP.find(z=>z.id===id);await updateDoc(doc(db,"topups",id),{status:"approved"});await updateDoc(doc(db,"users",x.uid),{balance:increment(x.points)})}
+  if(a==="tp_ok"){const x=TP.find(z=>z.id===id),ux=U.find(z=>z.id===x.uid),bt=writeBatch(db);bt.update(doc(db,"topups",id),{status:"approved"});bt.update(doc(db,"users",x.uid),{balance:(ux.balance||0)+x.points});await bt.commit()}
   if(a==="tp_no")await updateDoc(doc(db,"topups",id),{status:"rejected"});
   if(a==="wd_ok")await updateDoc(doc(db,"withdrawals",id),{status:"transferred"});
-  if(a==="wd_no"){const x=W.find(z=>z.id===id);await updateDoc(doc(db,"withdrawals",id),{status:"rejected"});await updateDoc(doc(db,"users",x.uid),{earned:increment(x.points)})}
+  if(a==="wd_no"){const x=W.find(z=>z.id===id),ux=U.find(z=>z.id===x.uid),bt=writeBatch(db);bt.update(doc(db,"withdrawals",id),{status:"rejected"});bt.update(doc(db,"users",x.uid),{earned:(ux.earned||0)+x.points});await bt.commit()}
   if(a==="us"){const x=U.find(z=>z.id===id);await updateDoc(doc(db,"users",id),{status:x.status==="suspended"?"active":"suspended"})}
   render()})};
-let seeded=false;
-async function render(){chrome();try{if(!seeded){await seed();seeded=true}await P[page]()}catch(e){console.error(e);$("#app").innerHTML=`<div class="note">Could not reach the database: ${esc(e.code||e.message)}</div>`}}
+async function ready(){
+ const au=await authReady;
+ if(!au){setMe(null);return}
+ const m=me();if(m&&m.id===au.uid)return;
+ try{const s=await getDoc(doc(db,"users",au.uid));if(s.exists()&&s.data().status!=="suspended"){const u={id:au.uid,...s.data()};delete u.created;setMe(u)}else{await signOut(auth);setMe(null)}}catch(e){await signOut(auth);setMe(null)}
+}
+function guard(){const u=me(),pub=page==="login"||page==="signup";
+ if(!u&&!pub){location.replace("login.html");return false}
+ if(u&&(pub||page==="index")){location.replace(u.role==="admin"?"admin.html":"services.html");return false}
+ return true}
+if(!guard())document.documentElement.style.visibility="hidden";
+async function render(){await ready();if(!guard())return;chrome();try{await P[page]()}catch(e){console.error(e);$("#app").innerHTML=`<div class="note">Could not reach the database: ${esc(e.code||e.message)}</div>`}}
 render();
