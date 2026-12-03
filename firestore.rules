@@ -155,7 +155,7 @@ service cloud.firestore {
 
     // Purchases: id is buyerUid_courseId. Price comes from the course, and the same batch must deduct it and create the seller's credit.
     match /purchases/{id} {
-      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read: if signedIn() && (id.matches(request.auth.uid + '_.*') || isAdmin());
       allow create: if isActive() && request.resource.data.uid == request.auth.uid
         && id == request.auth.uid + '_' + request.resource.data.courseId
         && get(/databases/$(database)/documents/courses/$(request.resource.data.courseId)).data.status == 'approved'
