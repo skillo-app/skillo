@@ -7,33 +7,81 @@ service cloud.firestore {
     function isActive() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && me().status == 'active'; }
     function userDoc(uid) { return get(/databases/$(database)/documents/users/$(uid)).data; }
     function userAfter(uid) { return getAfter(/databases/$(database)/documents/users/$(uid)).data; }
+    function reqB(id) { return get(/databases/$(database)/documents/requests/$(id)).data; }
+    function reqA(id) { return getAfter(/databases/$(database)/documents/requests/$(id)).data; }
+    function validName(n) { return n is string && n.size() >= 2 && n.size() <= 60; }
+    function validPhoto(d) { return !('photo' in d) || (d.photo is string && d.photo.size() < 60000); }
 
-    // Users: everyone can create only their own student profile with zero points.
+    // ---------- Users ----------
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name','email','role','balance','earned','status','created'])
+        && request.resource.data.keys().hasOnly(['name','email','role','balance','earned','status','created','photo'])
         && request.resource.data.role == 'student'
         && request.resource.data.balance == 0 && request.resource.data.earned == 0
         && request.resource.data.status == 'active'
         && request.resource.data.email == request.auth.token.email
-        && request.resource.data.name is string && request.resource.data.name.size() >= 2 && request.resource.data.name.size() <= 60;
-      // Owner can only spend points (decrease), never raise them or touch role/status/email.
+        && validName(request.resource.data.name) && validPhoto(request.resource.data);
+      // Owner: edit name/photo, and only ever spend points (never raise them).
       allow update: if signedIn() && request.auth.uid == uid && isActive()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance','earned'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance','earned','name','photo'])
         && request.resource.data.balance <= resource.data.balance && request.resource.data.balance >= 0
-        && request.resource.data.earned <= resource.data.earned && request.resource.data.earned >= 0;
-      // Admin can change points and suspend, never roles. Not on own account.
+        && request.resource.data.earned <= resource.data.earned && request.resource.data.earned >= 0
+        && validName(request.resource.data.name) && validPhoto(request.resource.data);
+      // Owner collects one credit (sale, course sale or refund) in the same batch that marks it collected.
+      allow update: if signedIn() && request.auth.uid == uid && isActive()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance','earned','lastCollected'])
+        && 'lastCollected' in request.resource.data
+        && get(/databases/$(database)/documents/credits/$(request.resource.data.lastCollected)).data.toUid == uid
+        && get(/databases/$(database)/documents/credits/$(request.resource.data.lastCollected)).data.collected == false
+        && getAfter(/databases/$(database)/documents/credits/$(request.resource.data.lastCollected)).data.collected == true
+        && ((get(/databases/$(database)/documents/credits/$(request.resource.data.lastCollected)).data.field == 'earned'
+              && request.resource.data.earned == resource.data.earned + get(/databases/$(database)/documents/credits/$(request.resource.data.lastCollected)).data.amount
+              && request.resource.data.balance == resource.data.balance)
+         || (get(/databases/$(database)/documents/credits/$(request.resource.data.lastCollected)).data.field == 'balance'
+              && request.resource.data.balance == resource.data.balance + get(/databases/$(database)/documents/credits/$(request.resource.data.lastCollected)).data.amount
+              && request.resource.data.earned == resource.data.earned));
+      // Admin: points adjustments for top-ups/refunds and suspension. Never roles. Not own account.
       allow update: if isAdmin() && request.auth.uid != uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance','earned','status'])
         && request.resource.data.balance >= 0 && request.resource.data.earned >= 0
         && request.resource.data.status in ['active','suspended'];
     }
 
-    match /courses/{id} {
-      allow read: if signedIn();
+    // ---------- Credits: points owed to a user, created only together with the action that justifies them ----------
+    match /credits/{id} {
+      allow read: if signedIn() && (resource.data.toUid == request.auth.uid || resource.data.fromUid == request.auth.uid || isAdmin());
+      allow create: if isActive()
+        && request.resource.data.keys().hasOnly(['kind','toUid','fromUid','amount','field','ref','collected','created'])
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.collected == false
+        && request.resource.data.amount is int && request.resource.data.amount > 0
+        && (
+          (request.resource.data.kind == 'course' && id == 'p_' + request.resource.data.ref
+            && request.resource.data.field == 'earned'
+            && existsAfter(/databases/$(database)/documents/purchases/$(request.resource.data.ref))
+            && getAfter(/databases/$(database)/documents/purchases/$(request.resource.data.ref)).data.uid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/purchases/$(request.resource.data.ref)).data.price == request.resource.data.amount
+            && get(/databases/$(database)/documents/courses/$(getAfter(/databases/$(database)/documents/purchases/$(request.resource.data.ref)).data.courseId)).data.ownerUid == request.resource.data.toUid)
+          || (request.resource.data.kind == 'sale' && id == 's_' + request.resource.data.ref
+            && request.resource.data.field == 'earned'
+            && reqB(request.resource.data.ref).status == 'delivered' && reqA(request.resource.data.ref).status == 'completed'
+            && reqB(request.resource.data.ref).sellerUid == request.resource.data.toUid
+            && reqB(request.resource.data.ref).price == request.resource.data.amount)
+          || (request.resource.data.kind == 'refund' && id == 'r_' + request.resource.data.ref
+            && request.resource.data.field == 'balance'
+            && reqB(request.resource.data.ref).status in ['pending','accepted','delivered']
+            && reqA(request.resource.data.ref).status in ['declined','cancelled']
+            && reqB(request.resource.data.ref).uid == request.resource.data.toUid
+            && reqB(request.resource.data.ref).price == request.resource.data.amount)
+        );
+      allow update: if signedIn() && resource.data.toUid == request.auth.uid
+        && resource.data.collected == false && request.resource.data.collected == true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['collected'])
+        && userAfter(request.auth.uid).lastCollected == id;
     }
 
+    // ---------- Services ----------
     match /services/{id} {
       allow read: if signedIn() && (resource.data.status == 'approved' || isAdmin() || resource.data.ownerUid == request.auth.uid);
       allow create: if isActive() && request.resource.data.status == 'pending'
@@ -43,19 +91,101 @@ service cloud.firestore {
       allow update: if isAdmin() && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
         && request.resource.data.status in ['approved','rejected'];
+      allow update: if isAdmin() && !('ownerUid' in resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerUid']);
     }
 
+    // ---------- Service requests: price is held (escrow) at request time, paid to the seller when the buyer confirms ----------
     match /requests/{id} {
-      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || resource.data.sellerUid == request.auth.uid || isAdmin());
       allow create: if isActive() && request.resource.data.uid == request.auth.uid
         && request.resource.data.email == request.auth.token.email
         && request.resource.data.status == 'pending'
-        && exists(/databases/$(database)/documents/services/$(request.resource.data.serviceId))
         && get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.status == 'approved'
-        && request.resource.data.price == get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.price;
+        && request.resource.data.price == get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.price
+        && request.resource.data.sellerUid == get(/databases/$(database)/documents/services/$(request.resource.data.serviceId)).data.ownerUid
+        && request.resource.data.sellerUid != request.auth.uid
+        && request.resource.data.price <= me().balance
+        && userAfter(request.auth.uid).balance == me().balance - request.resource.data.price;
+      allow update: if signedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && (
+          (resource.data.sellerUid == request.auth.uid && isActive() && (
+              (resource.data.status == 'pending' && request.resource.data.status == 'accepted')
+           || (resource.data.status == 'accepted' && request.resource.data.status == 'delivered')
+           || (resource.data.status in ['pending','accepted'] && request.resource.data.status == 'declined'
+               && existsAfter(/databases/$(database)/documents/credits/$('r_' + id)))))
+          || (resource.data.uid == request.auth.uid && isActive() && (
+              (resource.data.status == 'delivered' && request.resource.data.status == 'completed'
+               && existsAfter(/databases/$(database)/documents/credits/$('s_' + id)))
+           || (resource.data.status == 'pending' && request.resource.data.status == 'cancelled'
+               && existsAfter(/databases/$(database)/documents/credits/$('r_' + id)))))
+          || (isAdmin() && (
+              (resource.data.status == 'delivered' && request.resource.data.status == 'completed'
+               && existsAfter(/databases/$(database)/documents/credits/$('s_' + id)))
+           || (resource.data.status in ['pending','accepted','delivered'] && request.resource.data.status == 'declined'
+               && existsAfter(/databases/$(database)/documents/credits/$('r_' + id)))))
+        );
     }
 
-    // Top-ups: student asks, admin approves. Approval must credit exactly the requested points in the same batch.
+    // ---------- Courses and lessons ----------
+    match /courses/{cid} {
+      allow read: if signedIn() && (isAdmin() || resource.data.ownerUid == request.auth.uid || resource.data.status == 'approved');
+      allow create: if isActive() && request.resource.data.status == 'pending'
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['title','desc','price','ownerUid','ownerName','status','created','lessonCount'])
+        && request.resource.data.price is int && request.resource.data.price >= 1 && request.resource.data.price <= 100000
+        && request.resource.data.title is string && request.resource.data.title.size() >= 3 && request.resource.data.title.size() <= 100
+        && request.resource.data.desc is string && request.resource.data.desc.size() <= 2000;
+      allow update: if isAdmin() && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['approved','rejected'];
+
+      match /lessons/{lid} {
+        allow read: if signedIn() && (isAdmin()
+          || get(/databases/$(database)/documents/courses/$(cid)).data.ownerUid == request.auth.uid
+          || exists(/databases/$(database)/documents/purchases/$(request.auth.uid + '_' + cid)));
+        allow create: if isActive() && getAfter(/databases/$(database)/documents/courses/$(cid)).data.ownerUid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['title','kind','content','order'])
+          && request.resource.data.kind in ['video','text','link']
+          && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 100
+          && request.resource.data.content is string && request.resource.data.content.size() <= 20000
+          && request.resource.data.order is int;
+      }
+    }
+
+    // Purchases: id is buyerUid_courseId. Price comes from the course, and the same batch must deduct it and create the seller's credit.
+    match /purchases/{id} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isActive() && request.resource.data.uid == request.auth.uid
+        && id == request.auth.uid + '_' + request.resource.data.courseId
+        && get(/databases/$(database)/documents/courses/$(request.resource.data.courseId)).data.status == 'approved'
+        && get(/databases/$(database)/documents/courses/$(request.resource.data.courseId)).data.ownerUid != request.auth.uid
+        && request.resource.data.price == get(/databases/$(database)/documents/courses/$(request.resource.data.courseId)).data.price
+        && request.resource.data.price <= me().balance
+        && userAfter(request.auth.uid).balance == me().balance - request.resource.data.price
+        && existsAfter(/databases/$(database)/documents/credits/$('p_' + id));
+    }
+
+    // ---------- Reviews: only after a completed request or a purchase, one per request/purchase ----------
+    match /reviews/{id} {
+      allow read: if signedIn();
+      allow create: if isActive() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid','name','kind','targetId','ref','rating','comment','created'])
+        && request.resource.data.name == me().name
+        && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.comment is string && request.resource.data.comment.size() <= 500
+        && (
+          (request.resource.data.kind == 'service' && id == 'rq_' + request.resource.data.ref
+            && reqB(request.resource.data.ref).uid == request.auth.uid
+            && reqB(request.resource.data.ref).status == 'completed'
+            && reqB(request.resource.data.ref).serviceId == request.resource.data.targetId)
+          || (request.resource.data.kind == 'course' && id == 'cp_' + request.resource.data.ref
+            && request.resource.data.ref == request.auth.uid + '_' + request.resource.data.targetId
+            && exists(/databases/$(database)/documents/purchases/$(request.resource.data.ref)))
+        );
+    }
+
+    // ---------- Top-ups: student asks, admin approves and credits exactly the requested points in the same batch ----------
     match /topups/{id} {
       allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
       allow create: if isActive() && request.resource.data.uid == request.auth.uid
@@ -70,7 +200,7 @@ service cloud.firestore {
               && userAfter(resource.data.uid).balance == userDoc(resource.data.uid).balance));
     }
 
-    // Withdrawals: creating one must deduct the same points from earnings in the same batch.
+    // ---------- Withdrawals: creating one deducts the same points from earnings in the same batch ----------
     match /withdrawals/{id} {
       allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
       allow create: if isActive() && request.resource.data.uid == request.auth.uid
@@ -85,16 +215,6 @@ service cloud.firestore {
               && userAfter(resource.data.uid).earned == userDoc(resource.data.uid).earned)
          || (request.resource.data.status == 'rejected'
               && userAfter(resource.data.uid).earned == userDoc(resource.data.uid).earned + resource.data.points));
-    }
-
-    // Course purchases: price comes from the courses collection, and the same batch must deduct it.
-    match /purchases/{id} {
-      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow create: if isActive() && request.resource.data.uid == request.auth.uid
-        && exists(/databases/$(database)/documents/courses/$(request.resource.data.courseId))
-        && request.resource.data.price == get(/databases/$(database)/documents/courses/$(request.resource.data.courseId)).data.price
-        && request.resource.data.price <= me().balance
-        && userAfter(request.auth.uid).balance == me().balance - request.resource.data.price;
     }
   }
 }
